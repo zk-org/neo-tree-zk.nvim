@@ -1,5 +1,4 @@
 local vim = vim
-local renderer = require("neo-tree.ui.renderer")
 local file_items = require("neo-tree.sources.common.file-items")
 local fs_scan = require("neo-tree.sources.filesystem.lib.fs_scan")
 local log = require("neo-tree.log")
@@ -75,63 +74,51 @@ local function zk_sort_function(state, a, b)
 end
 
 function M.scan(state, callback)
-	require("zk.api").list(
-		state.path,
-		vim.tbl_extend("error", { select = { "absPath", "title" } }, state.zk.query.query),
-		function(err, notes)
-			if err then
-				log.error("Error querying notes " .. vim.inspect(err))
-				return
-			end
+	state.git_ignored = state.git_ignored or {}
+	-- Get filesystem items
+	fs_scan.get_items_async(state, state.path, state.path_to_reveal, function()
+		-- Get zk items
+		require("zk.api").list(
+			state.path,
+			vim.tbl_extend("error", { select = { "absPath", "title" } }, state.zk.query or {}),
+			function(err, notes)
+				if err then
+					log.error("Error querying notes " .. vim.inspect(err))
+					return
+				end
 
-			-- cache
-			state.notes_cache = index_by_path(notes)
+				state.notes_cache = index_by_path(notes)
 
-			local context = file_items.create_context(state)
+				local context = file_items.create_context(state)
+				local root = file_items.create_item(context, state.path, "directory")
+				root.id = state.path
+				root.name = vim.fn.fnamemodify(state.path, ":~")
+				root.search_pattern = state.search_pattern
 
-			local root = file_items.create_item(context, state.path, "directory")
+				-- Create items from zk notes
+				for _, note in pairs(notes) do
+					local success, item = pcall(file_items.create_item, context, note.absPath, "file")
+					if not success then
+						log.error("Error creating item for " .. note.absPath .. ": " .. item)
+					end
+				end
 
-			root.id = state.path
-			root.name = vim.fn.fnamemodify(state.path, ":~")
-			root.path = state.path -- FIX: NEEDED?
-			root.type = "directory"
-			root.children = {}
-			root.loaded = false
-			root.search_pattern = state.search_pattern
-			context.folders[root.path] = root
+				state.default_expanded_nodes = {}
 
-			-- zk
-			for _, note in pairs(notes) do
-				local success, item = pcall(file_items.create_item, context, note.absPath, "file")
-				-- Extra fields (e.g. `item.extra.title = note.title`) are stripped out internally.
-				if not success then
-					log.error("Error creating item for " .. note.absPath .. ": " .. item)
+				-- Sort
+				state.zk_sort_function = function(a, b)
+					return zk_sort_function(state, a, b)
+				end
+				state.sort_function_override = state.zk_sort_function
+				file_items.deep_sort(root.children, state.zk_sort_function)
+
+				state.loading = false
+				if type(callback) == "function" then
+					callback()
 				end
 			end
-
-			-- Expand default settings
-			state.default_expanded_nodes = {}
-			-- for id_, _ in pairs(context.folders) do -- TODO: remove later
-			-- 	table.insert(state.default_expanded_nodes, id_)
-			-- end
-
-			state.zk_sort_function = function(a, b)
-				return zk_sort_function(state, a, b)
-			end
-
-			state.sort_function_override = state.zk_sort_function
-
-			file_items.deep_sort(root.children, state.zk_sort_function)
-			-- file_items.advanced_sort(root.children, state) -- FIX: NEEDED?
-
-			renderer.show_nodes({ root }, state)
-
-			state.loading = false
-			if type(callback) == "function" then
-				callback()
-			end
-		end
-	)
+		)
+	end)
 end
 
 ---Get a table of all open buffers, along with all parent paths of those buffers.

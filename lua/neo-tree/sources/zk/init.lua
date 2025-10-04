@@ -3,7 +3,6 @@
 
 local vim = vim
 local utils = require("neo-tree.utils")
-local fs_scan = require("neo-tree.sources.filesystem.lib.fs_scan")
 local renderer = require("neo-tree.ui.renderer")
 local items = require("neo-tree.sources.zk.lib.items")
 local events = require("neo-tree.events")
@@ -11,6 +10,7 @@ local log = require("neo-tree.log")
 local manager = require("neo-tree.sources.manager")
 local git = require("neo-tree.git")
 local glob = require("neo-tree.sources.filesystem.lib.globtopattern")
+local defaults = require("neo-tree.sources.zk.defaults")
 
 ---@class neotree.sources.filesystem : neotree.Source
 local M = {
@@ -65,15 +65,6 @@ local follow_internal = function(callback, force_show, async)
 		return false
 	end
 end
-
-M.default_config = {
-	follow_current_file = true,
-	window = {
-		mappings = {
-			["n"] = "change_query",
-		},
-	},
-}
 
 M.follow = function(callback, force_show)
 	if vim.fn.bufname(0) == "COMMIT_EDITMSG" then
@@ -175,11 +166,37 @@ M.navigate = function(state, path, path_to_reveal, callback, async)
 end
 
 ---Configures the plugin, should be called before the plugin is used.
----@param config neotree.Config.Filesystem Configuration table containing any keys that the user wants to change from the defaults. May be empty to accept default values.
----@param global_config neotree.Config.Base
+
+---@param config neotree.Config.Filesystem comes from the neo-tree's source specific option `{ zk = {...} }`
+---@param global_config neotree.Config.Base comes from the neo-tree's base option
 M.setup = function(config, global_config)
+	config = config or {}
 	config.filtered_items = config.filtered_items or {}
 	config.enable_git_status = config.enable_git_status or global_config.enable_git_status
+
+	config = vim.tbl_deep_extend("force", defaults, config) -- FIX: Is this right? or NOT NEEDED?
+
+	-- Merge source specific config on global config
+	local shared_config = {
+		"enable_git_status",
+		"git_status_async",
+		"enable_diagnostics",
+		"enable_opened_markers",
+		"enable_modified_markers",
+	}
+	for _, key in ipairs(shared_config) do
+		if config[key] == nil then
+			config[key] = global_config[key]
+		end
+		local value_str
+		if config[key] == true then
+			value_str = "true"
+		elseif config[key] == false then
+			value_str = "false"
+		else
+			value_str = tostring(config[key])
+		end
+	end
 
 	for _, key in ipairs({ "hide_by_pattern", "always_show_by_pattern", "never_show_by_pattern" }) do
 		local list = config.filtered_items[key]
@@ -209,12 +226,15 @@ M.setup = function(config, global_config)
 				end
 			end,
 		})
-	elseif global_config.enable_git_status and global_config.git_status_async then
+	end
+	-- DEBUG: Splited if statement here (just an expmeriment)
+
+	if config.enable_git_status and config.git_status_async then
 		manager.subscribe(M.name, {
 			event = events.GIT_STATUS_CHANGED,
 			handler = wrap(manager.git_status_changed),
 		})
-	elseif global_config.enable_git_status then
+	elseif config.enable_git_status then
 		manager.subscribe(M.name, {
 			event = events.BEFORE_RENDER,
 			handler = function(state)
@@ -227,7 +247,7 @@ M.setup = function(config, global_config)
 	end
 
 	-- Respond to git events from git_status source or Fugitive
-	if global_config.enable_git_status then
+	if config.enable_git_status then
 		manager.subscribe(M.name, {
 			event = events.GIT_EVENT,
 			handler = function()
@@ -280,7 +300,7 @@ M.setup = function(config, global_config)
 	end
 
 	--Configure event handlers for lsp diagnostic updates
-	if global_config.enable_diagnostics then
+	if config.enable_diagnostics then
 		manager.subscribe(M.name, {
 			event = events.VIM_DIAGNOSTIC_CHANGED,
 			handler = wrap(manager.diagnostics_changed),
@@ -288,14 +308,14 @@ M.setup = function(config, global_config)
 	end
 
 	--Configure event handlers for modified files
-	if global_config.enable_modified_markers then
+	if config.enable_modified_markers then
 		manager.subscribe(M.name, {
 			event = events.VIM_BUFFER_MODIFIED_SET,
 			handler = wrap(manager.opened_buffers_changed),
 		})
 	end
 
-	if global_config.enable_opened_markers then
+	if config.enable_opened_markers then
 		for _, event in ipairs({ events.VIM_BUFFER_ADDED, events.VIM_BUFFER_DELETED }) do
 			manager.subscribe(M.name, {
 				event = event,
@@ -316,5 +336,7 @@ M.setup = function(config, global_config)
 		})
 	end
 end
+
+M.default_config = defaults
 
 return M

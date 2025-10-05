@@ -3,13 +3,14 @@
 
 local vim = vim
 local utils = require("neo-tree.utils")
-local renderer = require("neo-tree.ui.renderer")
-local items = require("neo-tree.sources.zk.lib.items")
 local events = require("neo-tree.events")
-local log = require("neo-tree.log")
-local manager = require("neo-tree.sources.manager")
 local git = require("neo-tree.git")
-local glob = require("neo-tree.sources.filesystem.lib.globtopattern")
+local log = require("neo-tree.log")
+local renderer = require("neo-tree.ui.renderer")
+local manager = require("neo-tree.sources.manager")
+local fs_glob = require("neo-tree.sources.filesystem.lib.globtopattern")
+local fs_watch = require("neo-tree.sources.filesystem.lib.fs_watch")
+local items = require("neo-tree.sources.zk.lib.items")
 local defaults = require("neo-tree.sources.zk.defaults")
 
 ---@class neotree.sources.filesystem : neotree.Source
@@ -165,6 +166,10 @@ M.navigate = function(state, path, path_to_reveal, callback, async)
 	end, 100, utils.debounce_strategy.CALL_FIRST_AND_LAST)
 end
 
+M.refresh = function()
+	manager.refresh(M.name)
+end
+
 ---Configures the plugin, should be called before the plugin is used.
 
 ---@param config neotree.Config.Filesystem comes from the neo-tree's source specific option `{ zk = {...} }`
@@ -172,29 +177,24 @@ end
 M.setup = function(config, global_config)
 	config = config or {}
 	config.filtered_items = config.filtered_items or {}
-	config.enable_git_status = config.enable_git_status or global_config.enable_git_status
+	-- config.enable_git_status = config.enable_git_status or global_config.enable_git_status
 
-	config = vim.tbl_deep_extend("force", defaults, config) -- FIX: Is this right? or NOT NEEDED?
+	config = vim.tbl_deep_extend("force", defaults, config)
 
-	-- Merge source specific config on global config
+	-- Inherit missing settings from global config
 	local shared_config = {
+		"before_render",
+		"bind_to_cwd",
 		"enable_git_status",
-		"git_status_async",
 		"enable_diagnostics",
 		"enable_opened_markers",
 		"enable_modified_markers",
+		"git_status_async",
+		"use_libuv_file_watcher",
 	}
 	for _, key in ipairs(shared_config) do
 		if config[key] == nil then
 			config[key] = global_config[key]
-		end
-		local value_str
-		if config[key] == true then
-			value_str = "true"
-		elseif config[key] == false then
-			value_str = "false"
-		else
-			value_str = tostring(config[key])
 		end
 	end
 
@@ -202,7 +202,7 @@ M.setup = function(config, global_config)
 		local list = config.filtered_items[key]
 		if type(list) == "table" then
 			for i, pattern in ipairs(list) do
-				list[i] = glob.globtopattern(pattern)
+				list[i] = fs_glob.globtopattern(pattern)
 			end
 		end
 	end
@@ -226,10 +226,7 @@ M.setup = function(config, global_config)
 				end
 			end,
 		})
-	end
-	-- DEBUG: Splited if statement here (just an expmeriment)
-
-	if config.enable_git_status and config.git_status_async then
+	elseif config.enable_git_status and config.git_status_async then
 		manager.subscribe(M.name, {
 			event = events.GIT_STATUS_CHANGED,
 			handler = wrap(manager.git_status_changed),
@@ -263,7 +260,7 @@ M.setup = function(config, global_config)
 			handler = wrap(manager.refresh),
 		})
 	else
-		require("neo-tree.sources.filesystem.lib.fs_watch").unwatch_all()
+		fs_watch.unwatch_all()
 		if global_config.enable_refresh_on_write then
 			manager.subscribe(M.name, {
 				event = events.VIM_BUFFER_CHANGED,
@@ -335,6 +332,17 @@ M.setup = function(config, global_config)
 			end,
 		})
 	end
+
+	-- Apply config's modification to state
+	manager.subscribe(M.name, {
+		event = events.STATE_CREATED,
+		handler = function(state)
+			state.filtered_items = vim.deepcopy(config.filtered_items)
+			for _, key in ipairs(shared_config) do
+				state[key] = config[key]
+			end
+		end,
+	})
 end
 
 M.default_config = defaults

@@ -1,6 +1,5 @@
 local vim = vim
 local file_items = require("neo-tree.sources.common.file-items")
--- local fs_scan = require("neo-tree.sources.filesystem.lib.fs_scan")
 local renderer = require("neo-tree.ui.renderer")
 local log = require("neo-tree.log")
 
@@ -84,7 +83,7 @@ local function sorter(state, a, b)
 	return a.name:lower() < b.name:lower() -- Sort by filename
 end
 
----Get and set zk items
+---Get zk items and show neo-tree
 ---@param state table neotree.State
 ---@param callback function?
 function M.scan(state, callback)
@@ -102,8 +101,8 @@ function M.scan(state, callback)
 		state.zk.notes_cache = index_by_path(notes)
 
 		local context = file_items.create_context(state)
-		local root = file_items.create_item(context, state.path, "directory")
 
+		local root = file_items.create_item(context, state.path, "directory")
 		root.id = state.path
 		root.name = vim.fn.fnamemodify(state.path, ":~")
 		root.search_pattern = state.search_pattern
@@ -117,6 +116,7 @@ function M.scan(state, callback)
 			end
 		end
 
+		-- Set expanded nodes
 		state.default_expanded_nodes = {}
 		for id, opened in ipairs(state.explicitly_opened_nodes or {}) do
 			if opened then
@@ -131,12 +131,12 @@ function M.scan(state, callback)
 		state.sort_function_override = state.zk.sorter
 		file_items.deep_sort(root.children, state.zk.sorter)
 
-		renderer.show_nodes({ root }, state, nil, callback)
-
-		state.loading = false
-		if type(callback) == "function" then
-			callback()
-		end
+		renderer.show_nodes({ root }, state, nil, function()
+			state.loading = false
+			if type(callback) == "function" then
+				callback()
+			end
+		end)
 	end)
 end
 

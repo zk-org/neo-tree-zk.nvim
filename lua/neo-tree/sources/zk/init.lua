@@ -171,34 +171,14 @@ M.refresh = function()
 end
 
 ---Configures the plugin, should be called before the plugin is used.
-
----@param config neotree.Config.Filesystem comes from the neo-tree's source specific option `{ zk = {...} }`
----@param global_config neotree.Config.Base comes from the neo-tree's base option
+---@param config neotree.Config.Filesystem source specific options in `{ zk = { ... } }`
+---@param global_config neotree.Config.Base global options
 M.setup = function(config, global_config)
 	log.trace(M.name .. ": setup")
 	config = config or {}
-	config.filtered_items = config.filtered_items or {}
-	-- config.enable_git_status = config.enable_git_status or global_config.enable_git_status
-
 	config = vim.tbl_deep_extend("force", defaults, config)
 
-	-- Inherit missing settings from global config
-	local shared_config = {
-		"before_render",
-		"bind_to_cwd",
-		"enable_git_status",
-		"enable_diagnostics",
-		"enable_opened_markers",
-		"enable_modified_markers",
-		"git_status_async",
-		"use_libuv_file_watcher",
-	}
-	for _, key in ipairs(shared_config) do
-		if config[key] == nil then
-			config[key] = global_config[key]
-		end
-	end
-
+	-- Convert patterns to Lua patterns
 	for _, key in ipairs({ "hide_by_pattern", "always_show_by_pattern", "never_show_by_pattern" }) do
 		local list = config.filtered_items[key]
 		if type(list) == "table" then
@@ -208,6 +188,7 @@ M.setup = function(config, global_config)
 		end
 	end
 
+	-- Convert certain lists to dictionaries for faster lookup
 	for _, key in ipairs({ "hide_by_name", "always_show", "never_show" }) do
 		local list = config.filtered_items[key]
 		if type(list) == "table" then
@@ -227,12 +208,13 @@ M.setup = function(config, global_config)
 				end
 			end,
 		})
-	elseif config.enable_git_status and config.git_status_async then
-		manager.subscribe(M.name, {
-			event = events.GIT_STATUS_CHANGED,
-			handler = wrap(manager.git_status_changed),
-		})
 	elseif config.enable_git_status then
+		if global_config.git_status_async then
+			manager.subscribe(M.name, {
+				event = events.GIT_STATUS_CHANGED,
+				handler = wrap(manager.git_status_changed),
+			})
+		end
 		manager.subscribe(M.name, {
 			event = events.BEFORE_RENDER,
 			handler = function(state)
@@ -248,9 +230,7 @@ M.setup = function(config, global_config)
 	if config.enable_git_status then
 		manager.subscribe(M.name, {
 			event = events.GIT_EVENT,
-			handler = function()
-				manager.refresh(M.name)
-			end,
+			handler = wrap(manager.refresh, M.name),
 		})
 	end
 
@@ -258,35 +238,24 @@ M.setup = function(config, global_config)
 	if config.use_libuv_file_watcher then
 		manager.subscribe(M.name, {
 			event = events.FS_EVENT,
-			handler = wrap(manager.refresh),
+			handler = wrap(manager.refresh, M.name),
 		})
 	else
 		fs_watch.unwatch_all()
-		if global_config.enable_refresh_on_write then
+		if config.enable_refresh_on_write then
 			manager.subscribe(M.name, {
 				event = events.VIM_BUFFER_CHANGED,
 				handler = function(arg)
 					local afile = arg.afile or ""
 					if utils.is_real_file(afile) then
 						log.trace("refreshing due to vim_buffer_changed event: ", afile)
-						manager.refresh("filesystem")
+						wrap(manager.refresh, M.name)
 					else
 						log.trace("Ignoring vim_buffer_changed event for non-file: ", afile)
 					end
 				end,
 			})
 		end
-	end
-
-	if global_config.enable_refresh_on_write then
-		manager.subscribe(M.name, {
-			event = events.VIM_BUFFER_CHANGED,
-			handler = function(args)
-				if utils.is_real_file(args.afile) then
-					manager.refresh(M.name)
-				end
-			end,
-		})
 	end
 
 	--Configure event handlers for cwd changes
@@ -297,8 +266,14 @@ M.setup = function(config, global_config)
 		})
 	end
 
-	--Configure event handlers for lsp diagnostic updates
-	if config.enable_diagnostics then
+	--Configure event handlers for disgnostics
+	if global_config.enable_diagnostics then
+		manager.subscribe(M.name, {
+			event = events.STATE_CREATED,
+			handler = function(state)
+				state.diagnostics_lookup = utils.get_diagnostic_counts()
+			end,
+		})
 		manager.subscribe(M.name, {
 			event = events.VIM_DIAGNOSTIC_CHANGED,
 			handler = wrap(manager.diagnostics_changed),
@@ -313,7 +288,8 @@ M.setup = function(config, global_config)
 		})
 	end
 
-	if config.enable_opened_markers then
+	--Configure event handlers for opened markers
+	if global_config.enable_opened_markers then
 		for _, event in ipairs({ events.VIM_BUFFER_ADDED, events.VIM_BUFFER_DELETED }) do
 			manager.subscribe(M.name, {
 				event = event,
@@ -334,14 +310,11 @@ M.setup = function(config, global_config)
 		})
 	end
 
-	-- Apply config's modification to state
+	-- Save config's modification into state
 	manager.subscribe(M.name, {
 		event = events.STATE_CREATED,
 		handler = function(state)
-			state.filtered_items = vim.deepcopy(config.filtered_items)
-			for _, key in ipairs(shared_config) do
-				state[key] = config[key]
-			end
+			state = vim.tbl_deep_extend("force", state, config)
 		end,
 	})
 end

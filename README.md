@@ -56,7 +56,7 @@ require("neo-tree").setup({
 
 zk-specific config:
 ```lua
--- FIX: Should remove unavailable config and above warning.
+-- FIX: Should remove unavailable config and above warning. or, merge with filesystem items (difficult)
 {
   follow_current_file = {
     enabled = true,
@@ -64,11 +64,6 @@ zk-specific config:
   before_render = false, -- function(state) end,
   bind_to_cwd = true, -- Follow cwd changes
   enable_git_status = true, -- Show git status markers and highlights
-  enable_diagnostics = true, -- Catch the lsp diagnostic updates
-  enable_opened_markers = true, -- Show opened markers
-  enable_modified_markers = true, -- Show modified markers
-  git_status_async = true,
-  use_libuv_file_watcher = true,
   filtered_items = {
     always_show = { -- NOT WORKS / remains visible even if other settings would normally hide it
       --".gitignored",
@@ -111,8 +106,7 @@ zk-specific config:
     ---Default name formatter
     ---@param notes table cached notes by zk.api.list
     ---@param node neotree.collections.ListNode
-    name_formatter = function(notes, node)
-      local note = notes and notes[node.path]
+    name_formatter = function(note, node)
       return note and note.title or node.name or nil
     end,
 

@@ -52,8 +52,9 @@ end
 ---Recursively list all files and directories in the path (including hidden and non-Zk items)
 ---@param context neotree.FileItemContext
 ---@param path string
----@param zk_notes table
-function M.scan_none_zk_items(context, path, zk_notes)
+---@param notes_cache table
+---@param folders_cache table
+function M.scan_none_zk_items(context, path, notes_cache, folders_cache, root)
 	local handle = uv.fs_scandir(path)
 	if not handle then
 		return
@@ -65,14 +66,20 @@ function M.scan_none_zk_items(context, path, zk_notes)
 			break
 		end
 		local fullpath = path .. "/" .. name
-		if not zk_notes[fullpath] then
+		if not notes_cache[fullpath] then
 			local success, item = pcall(file_items.create_item, context, fullpath, type)
 			if not success then
 				log.error("Error creating item for " .. fullpath .. ": " .. item)
 			end
+			-- Hide the folders unlisted by zk.api.list
+			if not folders_cache[fullpath] then
+				if not item.filtered_by then -- To avoid overwriting filtered_by
+					item.filtered_by = { name = true } -- TODO: Using `hide_by_name` to hide unlisted folders is correct?
+				end
+			end
 		end
 		if type == "directory" then
-			M.scan_none_zk_items(context, fullpath, zk_notes)
+			M.scan_none_zk_items(context, fullpath, notes_cache, folders_cache, root)
 		end
 	end
 end
@@ -83,6 +90,8 @@ end
 function M.scan(state, callback)
 	log.trace("scan: " .. state.path)
 	state.git_ignored = state.git_ignored or {}
+	state.zk.notes_cache = {}
+	state.zk.folders_cache = {}
 
 	local opts =
 		vim.tbl_extend("error", { select = { "absPath", "title" } }, state.zk.query.query or {})
@@ -112,11 +121,12 @@ function M.scan(state, callback)
 			if not success then
 				log.error("Error creating item for " .. note.absPath .. ": " .. item)
 			end
+			state.zk.folders_cache[item.parent_path] = true
 		end
 
 		-- Create items for none-zk files and directories
 		if state.extra.scan_none_zk_items then
-			M.scan_none_zk_items(context, state.path, state.zk.notes_cache)
+			M.scan_none_zk_items(context, state.path, state.zk.notes_cache, state.zk.folders_cache, root)
 		end
 
 		-- Set expanded nodes

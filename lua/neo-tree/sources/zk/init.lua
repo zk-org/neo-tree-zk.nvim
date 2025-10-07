@@ -166,9 +166,7 @@ M.navigate = function(state, path, path_to_reveal, callback, async)
 	end, 100, utils.debounce_strategy.CALL_FIRST_AND_LAST)
 end
 
-M.refresh = function()
-	manager.refresh(M.name)
-end
+M.refresh = utils.wrap(manager.refresh, M.name)
 
 ---Configures the plugin, should be called before the plugin is used.
 ---@param config neotree.Config.Filesystem source specific options in `{ zk = { ... } }`

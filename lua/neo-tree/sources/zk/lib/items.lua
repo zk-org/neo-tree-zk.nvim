@@ -51,11 +51,11 @@ end
 
 ---Recursively list all files and directories in the path (including hidden and non-Zk items)
 ---@param context neotree.FileItemContext
----@param path string
+---@param parent_id string
 ---@param notes_cache table
 ---@param folders_cache table
-function M.scan_none_zk_items(context, path, notes_cache, folders_cache, root)
-	local handle = uv.fs_scandir(path)
+function M.scan_none_zk_items(context, parent_id, notes_cache, folders_cache, root)
+	local handle = uv.fs_scandir(parent_id)
 	if not handle then
 		return
 	end
@@ -65,7 +65,7 @@ function M.scan_none_zk_items(context, path, notes_cache, folders_cache, root)
 		if not name then
 			break
 		end
-		local fullpath = path .. "/" .. name
+		local fullpath = parent_id .. "/" .. name
 		if not notes_cache[fullpath] then
 			local success, item = pcall(file_items.create_item, context, fullpath, type)
 			if not success then
@@ -86,12 +86,15 @@ end
 
 ---Get zk items and show neo-tree
 ---@param state table neotree.State
+---@param path_to_reveal string?
+---@param parent_id string?
 ---@param callback function?
-function M.scan(state, callback)
-	log.trace("scan: " .. state.path)
+function M.scan(state, parent_id, path_to_reveal, callback)
+	log.trace("scan: " .. tostring(parent_id))
 	state.git_ignored = state.git_ignored or {}
 	state.zk.notes_cache = {}
 	state.zk.folders_cache = {}
+	renderer.acquire_window(state)
 
 	local opts =
 		vim.tbl_extend("error", { select = { "absPath", "title" } }, state.zk.query.query or {})
@@ -104,16 +107,26 @@ function M.scan(state, callback)
 
 		state.zk.notes_cache = index_by_path(notes)
 
-		---@type neotree.FileItemContext
-		local context = file_items.create_context(state)
+		-- Create context
+		---@type neotree.sources.filesystem.Context
+		local context = file_items.create_context(state) --[[@as neotree.sources.filesystem.Context]]
+		context.state = state
+		context.parent_id = parent_id
+		context.path_to_reveal = path_to_reveal
+		context.recursive = true
+		context.callback = callback
 
-		---@type neotree.FileItem
-		local root = file_items.create_item(context, state.path, "directory")
-		---@cast root neotree.FileItem.Directory
-		root.id = state.path
+		-- Create root folder
+		---@type neotree.FileItem.Directory
+		local root = file_items.create_item(context, state.path, "directory") --[[@as neotree.FileItem.Directory]]
 		root.name = vim.fn.fnamemodify(state.path, ":~")
+		root.loaded = true
 		root.search_pattern = state.search_pattern
+		context.root = root
 		context.folders[root.path] = root
+
+		-- Set expanded nodes
+		state.default_expanded_nodes = state.force_open_folders or { state.path }
 
 		-- Create items for zk notes
 		for _, note in pairs(notes) do
@@ -129,20 +142,14 @@ function M.scan(state, callback)
 			M.scan_none_zk_items(context, state.path, state.zk.notes_cache, state.zk.folders_cache, root)
 		end
 
-		-- Set expanded nodes
-		state.default_expanded_nodes = {}
-		for id, opened in ipairs(state.explicitly_opened_nodes or {}) do
-			if opened then
-				table.insert(state.default_expanded_nodes, id)
-			end
-		end
-
-		-- Sort
+		-- Register a sorter function
 		local function sorter_wrapper(a, b)
 			return state.extra.sorter(state.zk.notes_cache, a, b) -- Wrap sorter to access notes_cache
 		end
-		-- state.sort_function_override = state.zk.sorter
 		file_items.deep_sort(root.children, sorter_wrapper)
+		-- *** Another way to register a sorter function? ***
+		-- state.sort_function_override = state.zk.sorter
+		-- file_items.deep_sort(root.children, nil)
 
 		renderer.show_nodes({ root }, state, nil, function()
 			state.loading = false
@@ -155,10 +162,12 @@ end
 
 ---An entry point to get zk items
 ---@param state table neotree.State
----@param path string?
-function M.get_zk(state, path, callback)
+---@param parent_id string?
+---@param path_to_reveal string?
+---@param callback function?
+function M.get_zk(state, parent_id, path_to_reveal, callback)
 	-- `state` keeps zk user/default config merged in its root.
-	log.trace("get_zk: ", path)
+	log.trace("get_zk: ", parent_id)
 
 	if state.loading then
 		return
@@ -166,13 +175,13 @@ function M.get_zk(state, path, callback)
 	state.loading = true
 
 	if not state.zk then
-		state.path = resolve_notebook_path(path)
+		state.path = resolve_notebook_path(parent_id)
 		state.zk = {
 			query = default_query,
 		}
 	end
 
-	M.scan(state, callback)
+	M.scan(state, state.path, path_to_reveal, callback)
 end
 
 return M

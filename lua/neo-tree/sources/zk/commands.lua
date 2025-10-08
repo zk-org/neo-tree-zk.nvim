@@ -19,6 +19,8 @@ end
 
 local refresh = utils.wrap(manager.refresh, "zk")
 
+---Change the query dynamically
+---@param state neotree.sources.zk.State
 M.change_query = function(state)
 	local tree = state.tree
 	local node = tree:get_node()
@@ -41,7 +43,7 @@ end
 -- copied from neo-tree/sources/common/commands.lua
 ---Gets the node parent folder recursively
 ---@param tree table to look for nodes
----@param node table to look for folder parent
+---@param node table? to look for folder parent
 ---@return table table
 local function get_folder_node(tree, node)
 	if not node then
@@ -77,8 +79,9 @@ local function show_only_explicitly_opened(state, eod, path_to_reveal)
 	end
 end
 
+---Create a directory recursively
+---@param path string
 local function mkdir_p(path)
-	local create_all_as_folders
 	function create_all_as_folders(in_path)
 		if not uv.fs_stat(in_path) then
 			local parent, _ = utils.split_path(in_path)
@@ -88,10 +91,11 @@ local function mkdir_p(path)
 			uv.fs_mkdir(in_path, 493)
 		end
 	end
-
 	create_all_as_folders(path)
 end
 
+---Add new note
+---@param state neotree.sources.zk.State
 M.add = function(state)
 	local tree = state.tree
 	local node = get_folder_node(tree)
@@ -100,7 +104,7 @@ M.add = function(state)
 	if dir:len() > 0 then
 		dir = dir:sub(2)
 	end
-	local eod = state.explicitly_opened_directories or {} -- FIX: not working: always empty
+	local eod = state.explicitly_opened_nodes or {}
 	vim.ui.input({ prompt = "new note title" }, function(input)
 		if input then
 			local dir_ = vim.fn.fnamemodify(input, ":h")
@@ -122,7 +126,7 @@ M.add = function(state)
 					return
 				end
 				vim.cmd("e " .. res.path)
-				scan(state, function()
+				scan(state, state.path, res.path, function()
 					show_only_explicitly_opened(state, eod, res.path)
 					renderer.focus_node(state, res.path, true)
 				end)
@@ -131,6 +135,8 @@ M.add = function(state)
 	end)
 end
 
+---Delete selected item
+---@param state neotree.sources.zk.State
 M.delete = function(state)
 	local tree = state.tree
 	local node = tree:get_node()
@@ -140,9 +146,9 @@ M.delete = function(state)
 			if err then
 				log.error("Error indexing notes " .. vim.inspect(err))
 			end
-			local eod = state.explicitly_opened_directories or {} -- FIX: not working: always empty
-			scan(state, function()
-				-- show_only_explicitly_opened(state, eod)
+			-- local eod = state.explicitly_opened_nodes or {}
+			scan(state, state.path, nil, function()
+				-- show_only_explicitly_opened(state, eod) -- INFO: Tree becomes completely empty
 			end)
 		end)
 	end)
@@ -151,7 +157,7 @@ end
 -- TODO: delete_note_visual
 
 ---Toggles whether hidden files are shown or not.
----@param state neotree.sources.filesystem.State
+---@param state neotree.sources.zk.State
 M.toggle_hidden = function(state)
 	state.filtered_items.visible = not state.filtered_items.visible
 	log.info("Toggling hidden files: " .. tostring(state.filtered_items.visible))
@@ -159,7 +165,7 @@ M.toggle_hidden = function(state)
 end
 
 ---Toggles whether the tree is filtered by gitignore or not.
----@param state neotree.sources.filesystem.State
+---@param state neotree.sources.zk.State
 M.toggle_gitignore = function(state)
 	log.warn("`toggle_gitignore` has been removed, running toggle_hidden instead.")
 	M.toggle_hidden(state)
